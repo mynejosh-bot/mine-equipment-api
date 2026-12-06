@@ -6,6 +6,8 @@ A backend for running the mobile fleet of an open-pit mine: the equipment regist
 readings, fuel, breakdowns, maintenance work orders, and the reliability numbers a maintenance
 manager reports on every week (availability, MTBF, MTTR, services overdue).
 
+The web front end is [**mine-ops-dashboard**](https://github.com/mynejosh-bot/mine-ops-dashboard).
+
 Built with **Python, FastAPI, SQLAlchemy 2 and PostgreSQL**. Tested against SQLite and Postgres
 in CI, type-checked with mypy in strict mode, and shipped as a Docker image.
 
