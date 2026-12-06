@@ -74,6 +74,11 @@ class HourReadingIn(BaseModel):
     recorded_at: datetime | None = None
 
 
+class HourReadingOut(ORM):
+    reading: float
+    recorded_at: datetime
+
+
 class BreakdownIn(BaseModel):
     cause: FailureCause
     description: str = ""
@@ -130,6 +135,7 @@ class ServiceDue(BaseModel):
 
 class Reliability(BaseModel):
     equipment_id: int
+    fleet_number: str
     period_start: datetime
     period_end: datetime
     period_hours: float

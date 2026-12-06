@@ -143,3 +143,65 @@ def test_reliability_endpoint_matches_hand_calculation(
     assert r["mtbf_hours"] == 18
     assert r["mttr_hours"] == 3
     assert r["litres_per_operating_hour"] == 22.2  # 400 / 18
+
+
+def test_fleet_reliability_lists_worst_availability_first(
+    client: TestClient, auth: Auth, truck: dict
+) -> None:
+    admin = truck["_admin"]
+    tech = auth(Role.technician)
+    second = client.post(
+        "/equipment",
+        headers=admin,
+        json={
+            "fleet_number": "HT-02",
+            "model": "CAT 777G",
+            "type": "haul_truck",
+            "site_area": "Pit A",
+            "commissioned_on": "2024-03-01",
+        },
+    ).json()
+    # HT-02 is down for 12 of the 24 hours; HT-01 never breaks.
+    b = client.post(
+        f"/equipment/{second['id']}/breakdowns",
+        headers=tech,
+        json={"cause": "engine", "started_at": "2026-01-10T06:00:00Z"},
+    ).json()
+    client.post(
+        f"/breakdowns/{b['id']}/resolve", headers=tech, json={"ended_at": "2026-01-10T18:00:00Z"}
+    )
+
+    rows = client.get(
+        "/fleet/reliability",
+        headers=tech,
+        params={"start": "2026-01-10T00:00:00Z", "end": "2026-01-11T00:00:00Z"},
+    ).json()
+    assert [(r["fleet_number"], r["availability_pct"]) for r in rows] == [
+        ("HT-02", 50.0),
+        ("HT-01", 100.0),
+    ]
+
+
+def test_hour_reading_history_and_list_filters(client: TestClient, auth: Auth, truck: dict) -> None:
+    tech = auth(Role.technician)
+    sup = auth(Role.supervisor)
+    eid = truck["id"]
+    for i, reading in enumerate([1005, 1012, 1020]):
+        client.post(
+            f"/equipment/{eid}/hour-readings",
+            headers=tech,
+            json={"reading": reading, "recorded_at": f"2026-01-1{i}T06:00:00Z"},
+        )
+    history = client.get(
+        f"/equipment/{eid}/hour-readings", headers=tech, params={"start": "2026-01-11T00:00:00Z"}
+    ).json()
+    assert [h["reading"] for h in history] == [1012, 1020]
+
+    client.post(
+        "/work-orders",
+        headers=sup,
+        json={"equipment_id": eid, "kind": "corrective", "title": "Fix lights"},
+    )
+    assert len(client.get("/work-orders", headers=sup, params={"status": "open"}).json()) == 1
+    assert client.get("/work-orders", headers=sup, params={"status": "done"}).json() == []
+    assert client.get("/breakdowns", headers=sup, params={"equipment_id": eid}).json() == []

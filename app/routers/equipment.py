@@ -3,6 +3,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
 from app import metrics
 from app.auth import DB, CurrentUser, require_roles
@@ -22,6 +23,7 @@ from app.schemas import (
     FleetSummary,
     FuelIn,
     HourReadingIn,
+    HourReadingOut,
     Reliability,
     ServiceDue,
 )
@@ -117,15 +119,14 @@ def log_fuel(equipment_id: int, body: FuelIn, db: DB) -> dict[str, float]:
     return {"litres": body.litres}
 
 
-@router.get("/equipment/{equipment_id}/reliability", response_model=Reliability)
-def reliability(
-    equipment_id: int, start: datetime, end: datetime, db: DB, _: CurrentUser
-) -> Reliability:
-    eq = get_equipment_or_404(db, equipment_id)
+def parse_period(start: datetime, end: datetime) -> tuple[datetime, datetime]:
     start, end = to_naive_utc(start), to_naive_utc(end)
     if end <= start:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "end must be after start")
+    return start, end
 
+
+def compute_reliability(db: Session, eq: Equipment, start: datetime, end: datetime) -> Reliability:
     # Any breakdown that overlaps the period, including ones that started before it.
     rows = db.scalars(
         select(Breakdown).where(
@@ -159,6 +160,7 @@ def reliability(
     down = metrics.downtime_hours(intervals, start, end)
     return Reliability(
         equipment_id=eq.id,
+        fleet_number=eq.fleet_number,
         period_start=start,
         period_end=end,
         period_hours=round(period, 2),
@@ -171,6 +173,40 @@ def reliability(
         fuel_litres=round(float(fuel), 1),
         litres_per_operating_hour=round(float(fuel) / operating, 1) if operating else None,
     )
+
+
+@router.get("/equipment/{equipment_id}/reliability", response_model=Reliability)
+def reliability(
+    equipment_id: int, start: datetime, end: datetime, db: DB, _: CurrentUser
+) -> Reliability:
+    eq = get_equipment_or_404(db, equipment_id)
+    return compute_reliability(db, eq, *parse_period(start, end))
+
+
+@router.get("/fleet/reliability", response_model=list[Reliability])
+def fleet_reliability(start: datetime, end: datetime, db: DB, _: CurrentUser) -> list[Reliability]:
+    """Every machine's reliability for one period, worst availability first."""
+    period = parse_period(start, end)
+    fleet = db.scalars(select(Equipment).order_by(Equipment.fleet_number))
+    rows = [compute_reliability(db, eq, *period) for eq in fleet]
+    return sorted(rows, key=lambda r: r.availability_pct)
+
+
+@router.get("/equipment/{equipment_id}/hour-readings", response_model=list[HourReadingOut])
+def list_hour_readings(
+    equipment_id: int,
+    db: DB,
+    _: CurrentUser,
+    start: datetime | None = None,
+    end: datetime | None = None,
+) -> list[HourReading]:
+    eq = get_equipment_or_404(db, equipment_id)
+    q = select(HourReading).where(HourReading.equipment_id == eq.id)
+    if start:
+        q = q.where(HourReading.recorded_at >= to_naive_utc(start))
+    if end:
+        q = q.where(HourReading.recorded_at <= to_naive_utc(end))
+    return list(db.scalars(q.order_by(HourReading.recorded_at)))
 
 
 @router.get("/maintenance/due", response_model=list[ServiceDue])

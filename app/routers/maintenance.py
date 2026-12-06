@@ -1,6 +1,7 @@
+from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 
 from app.auth import DB, CurrentUser, require_roles
@@ -80,10 +81,23 @@ def resolve_breakdown(breakdown_id: int, body: BreakdownResolve, db: DB) -> Brea
 
 
 @router.get("/breakdowns", response_model=list[BreakdownOut])
-def list_breakdowns(db: DB, _: CurrentUser, open_only: bool = False) -> list[Breakdown]:
+def list_breakdowns(
+    db: DB,
+    _: CurrentUser,
+    open_only: bool = False,
+    equipment_id: int | None = None,
+    since: datetime | None = None,
+) -> list[Breakdown]:
     q = select(Breakdown).order_by(Breakdown.started_at.desc())
     if open_only:
         q = q.where(Breakdown.ended_at.is_(None))
+    if equipment_id is not None:
+        q = q.where(Breakdown.equipment_id == equipment_id)
+    if since is not None:
+        # Include breakdowns still open or ending after `since`, not only ones that started
+        # after it, so a long repair that began earlier still shows up.
+        cutoff = to_naive_utc(since)
+        q = q.where((Breakdown.ended_at.is_(None)) | (Breakdown.ended_at >= cutoff))
     return list(db.scalars(q))
 
 
@@ -101,11 +115,16 @@ def create_work_order(body: WorkOrderIn, db: DB) -> WorkOrder:
 
 @router.get("/work-orders", response_model=list[WorkOrderOut])
 def list_work_orders(
-    db: DB, _: CurrentUser, status_: WorkOrderStatus | None = None
+    db: DB,
+    _: CurrentUser,
+    status_: Annotated[WorkOrderStatus | None, Query(alias="status")] = None,
+    equipment_id: int | None = None,
 ) -> list[WorkOrder]:
     q = select(WorkOrder).order_by(WorkOrder.opened_at.desc())
     if status_:
         q = q.where(WorkOrder.status == status_)
+    if equipment_id is not None:
+        q = q.where(WorkOrder.equipment_id == equipment_id)
     return list(db.scalars(q))
 
 

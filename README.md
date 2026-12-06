@@ -51,6 +51,8 @@ With Docker and Postgres instead: `docker compose up --build`, then seed with
 | `POST /breakdowns/{id}/resolve` | Close it, machine goes back to `operating` |
 | `POST /work-orders`, `/start`, `/complete` | Planned and corrective maintenance |
 | `GET /equipment/{id}/reliability?start&end` | Availability, MTBF, MTTR, fuel burn for a period |
+| `GET /fleet/reliability?start&end` | The same numbers for every machine, worst availability first |
+| `GET /equipment/{id}/hour-readings` | Hour-meter history (for utilisation charts) |
 | `GET /maintenance/due` | Machines overdue or due within 10% of their service interval |
 | `GET /fleet/summary` | Counts by status, open breakdowns, overdue services |
 
@@ -64,6 +66,11 @@ With Docker and Postgres instead: `docker compose up --build`, then seed with
 
 These live in [`app/metrics.py`](app/metrics.py) as pure functions, tested against
 hand-worked examples in [`tests/test_metrics.py`](tests/test_metrics.py).
+
+## Dashboard demo data
+
+`uv run python -m app.snapshot <file>` records the API's responses for every view of the
+companion dashboard, so its hosted demo can run without a database or a paid server.
 
 ## Design decisions
 
